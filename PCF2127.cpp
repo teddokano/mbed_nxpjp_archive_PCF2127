@@ -2,8 +2,8 @@
  *  PCF2127 library
  *
  *  @author     Akifumi (Tedd) OKANO, NXP Semiconductors
- *  @version    1.5
- *  @date       04-Dec-2014
+ *  @version    1.6
+ *  @date       09-Dec-2014
  *
  *  PCF2127 is a "real time clock (RTC)" module which is including a Xtal and TCXO
  *  http://www.nxp.com/products/interface_and_connectivity/real_time_clocks/rtcs_with_temp_compensation/series/PCF2127.html
@@ -20,16 +20,38 @@
 
 #define     PCF2127_I2C_SLAVE_ADDRESS   0xA2
 
-PCF2127::PCF2127( PinName sda, PinName sdl, char vControl_1, char vControl_2, char vControl_3 )
-    : i2c( sda, sdl ), device_address( PCF2127_I2C_SLAVE_ADDRESS )
+PCF2127::PCF2127( PinName sda, PinName sdl, char vControl_1, char vControl_2, char vControl_3, char vCLKOUT_ctl )
+    : i2c_p( new I2C( sda, sdl ) ), i2c( *i2c_p ), device_address( PCF2127_I2C_SLAVE_ADDRESS )
 {
-    set_register( Control_1, vControl_1 );
-    set_register( Control_2, vControl_2 );
-    set_register( Control_3, vControl_3 );
+    init( vControl_1, vControl_2, vControl_3, vCLKOUT_ctl );
+}
+
+PCF2127::PCF2127( I2C &i2c_, char vControl_1, char vControl_2, char vControl_3, char vCLKOUT_ctl )
+    : i2c_p( NULL ), i2c( i2c_ ), device_address( PCF2127_I2C_SLAVE_ADDRESS )
+{
+    init( vControl_1, vControl_2, vControl_3, vCLKOUT_ctl );
 }
 
 PCF2127::~PCF2127()
 {
+    if ( NULL != i2c_p )
+        delete  i2c_p;
+}
+
+int PCF2127::init( char vControl_1, char vControl_2, char vControl_3, char vCLKOUT_ctl )
+{
+    char    data[ 4 ];
+    int     err;
+    
+    data[ 0 ]   = Control_1; //  access start register address
+    data[ 1 ]   = vControl_1;
+    data[ 2 ]   = vControl_2;
+    data[ 3 ]   = vControl_3;
+    
+    err     = i2c.write( device_address, data, sizeof( data ) );
+    err    |= set_register( CLKOUT_ctl, vCLKOUT_ctl );
+
+    return ( err ? I2C_ACCESS_FAIL : NO_ERROR );
 }
 
 int PCF2127::is_init_required( void )
@@ -37,10 +59,10 @@ int PCF2127::is_init_required( void )
     return ( read_register( Seconds ) & 0x80 ? true : false );
 }
 
-void PCF2127::set_time( struct tm *dtp )
+int PCF2127::set_time( struct tm *dtp )
 {
     char        buf[ 8 ];
-    char        c;
+    char        err;
 
     buf[ 0 ]    = Seconds;
     buf[ 1 ]    = i2bcd( dtp->tm_sec  );
@@ -51,14 +73,17 @@ void PCF2127::set_time( struct tm *dtp )
     buf[ 6 ]    = i2bcd( dtp->tm_mon  + 1   );
     buf[ 7 ]    = i2bcd( dtp->tm_year - 100 );
 
-    c    = read_register( Seconds );
-    while ( c == read_register( Seconds ) )
-        ;
-
-    i2c.write( device_address, buf, 8 );
+    err = i2c.write( device_address, buf, 8 );
+    
+    return ( err ? I2C_ACCESS_FAIL : NO_ERROR );
 }
 
-void PCF2127::set_time( char *s )
+int PCF2127::set_time( time_t *tp )
+{
+    return ( set_time( localtime( tp ) ) );
+}
+
+int PCF2127::set_time( char *s )
 {
     //  The time information should be given in format of "YYYY MM DD HH MM SS"
 
@@ -67,25 +92,30 @@ void PCF2127::set_time( char *s )
     dtp = &dt;
 
     sscanf( s, "%d %d %d %d %d %d", &(dtp->tm_year), &(dtp->tm_mon), &(dtp->tm_mday), &(dtp->tm_hour), &(dtp->tm_min), &(dtp->tm_sec) );
-    printf( "%d/%d/%d - %d:%d:%d\r\n", (dtp->tm_year), (dtp->tm_mon), (dtp->tm_mday), (dtp->tm_hour), (dtp->tm_min), (dtp->tm_sec) );
+    printf( "%02d/%02d/%02d - %02d:%02d:%02d\r\n", (dtp->tm_year), (dtp->tm_mon), (dtp->tm_mday), (dtp->tm_hour), (dtp->tm_min), (dtp->tm_sec) );
 
     // adjust for tm structure required values
     dtp->tm_year = dtp->tm_year - 1900;
     dtp->tm_mon  = dtp->tm_mon - 1;
 
-    set_time( dtp );
+    return ( set_time( dtp ) );
 }
 
 time_t PCF2127::time( time_t *tp )
 {
     struct tm   dt, *dtp;
     time_t      t;
-    char        buf[ 8 ]    = { Seconds };
+    char        buf[ 8 ];
 
     dtp = &dt;
 
-    i2c.write( device_address, buf, 1 );
-    i2c.read( device_address, buf, 7 );
+    buf[ 0 ]    = Seconds;  //  read start register address
+
+    if ( i2c.write( device_address, buf, 1 ) )
+        return ( TIME_FUNC_ERROR );
+
+    if ( i2c.read( device_address, buf, 7 ) )
+        return ( TIME_FUNC_ERROR );
 
     dtp->tm_sec     = bcd2i( buf[ 0 ] );
     dtp->tm_min     = bcd2i( buf[ 1 ] );
@@ -103,30 +133,31 @@ time_t PCF2127::time( time_t *tp )
     return( t );
 }
 
-void PCF2127::set_alarm( char addr, char s )
+int PCF2127::set_alarm( char addr, char s )
 {
     char    v;
 
     v   = i2bcd( s );
-    set_register( addr, v );
+    
+    return ( set_register( addr, v ) );
 }
 
-void PCF2127::clear_intr( void )
+int PCF2127::clear_intr( void )
 {
-    set_register( Control_2, 0x00 );
+    return ( set_register( Control_2, 0x00 ) );
 }
 
-void PCF2127::set_register( char addr, char data )
+int PCF2127::set_register( char addr, char data )
 {
     char    b[ 2 ];
 
     b[ 0 ]    = addr;
     b[ 1 ]    = data;
 
-    i2c.write( device_address, b, 2 );
+    return ( i2c.write( device_address, b, 2 ) );
 }
 
-char PCF2127::read_register( char addr )
+int PCF2127::read_register( char addr )
 {
     char    data;
 
