@@ -2,7 +2,7 @@
  *  PCF2127 library
  *
  *  @author     Akifumi (Tedd) OKANO, NXP Semiconductors
- *  @version    1.7
+ *  @version    1.8
  *  @date       10-Dec-2014
  *
  *  PCF2127 is a "real time clock (RTC)" module which is including a Xtal and TCXO
@@ -19,6 +19,39 @@
 #define        MBED_PCF2127
 
 #include    "mbed.h"
+
+/** PCF2127 class
+ *
+ *  This is a driver code for the PPCF2127: "real time clock (RTC)" module which is including a Xtal and TCXO
+ *  This class provides interface for PCF2127 operation and accessing its registers.
+ *  Detail information is available on next URL.
+ *    http://www.nxp.com/products/interface_and_connectivity/real_time_clocks/rtcs_with_temp_compensation/series/PCF2127.html
+ *
+ *  Example:
+ *  @code
+ *  #include "mbed.h"
+ *  #include "PCF2127.h"
+ *  
+ *  PCF2127 rtc( p28, p27 );
+ *  
+ *  int main()
+ *  {
+ *      time_t  t;
+ *      
+ *      printf( "PCF2127 demo started.\r\n" );
+ *  
+ *      if ( rtc.is_init_required() ) {
+ *          rtc.set_time( "2014 12 10 12 00 00" );
+ *      }
+ *  
+ *      while ( 1 ) {
+ *          t   = rtc.time( NULL );
+ *          printf( "%s\r", ctime( &t ) );
+ *          wait( 0.25 );
+ *      }
+ *  }
+ *  @endcode
+ */
 
 class PCF2127
 {
